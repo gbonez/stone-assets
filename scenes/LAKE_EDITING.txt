@@ -1,0 +1,94 @@
+Open lake_scenery.tscn in Godot's 3D editor to edit the scenery used by the game.
+The island trees, boulders, driftwood, dock, cabin, water and terrain are scene
+nodes. Shore trees are populated at game startup using the ten reusable scenes
+in scenes/trees; edit those assets to change the generated forest. The extra
+shoreline band and nearby density are configured in scripts/world/woods.gd.
+Pebbles and reeds are batched MultiMeshes; their batches can be moved as a whole.
+The terrain mesh and heightmap collision are stored in the adjacent .res files.
+
+Run lake_scenery.tscn directly to walk around without starting a contest. The
+Player node is the starting position for both this preview and a new contest.
+Round resets and throwing positions still use the coordinates in WorldShape.
+The cabin and slide are editable scene instances. Climb the cabin stairs, look at
+the door and press F to enter. The interior is scenes/cabin_interior.tscn; edit
+its fireplace, trophy and furnishings there. Look at its door and press F to
+return. During a contest the timer keeps running, and a phase change returns the
+player outside. The contest world stays loaded while the interior is active.
+The portrait uses the first alphabetically named PNG, JPG, JPEG or WebP in
+assets/portraits. Replace that image (or remove other images) to choose the
+portrait; the picture and frame automatically retain its aspect ratio.
+
+F is the use key for everything in the world: the slide, doors, the workbench,
+the contest official, sticks, the stones on the beach and the cabin props. E only
+opens the pockets (inventory). Walls and floors block your reach, so nothing can
+be used through them, and the beach stones cannot be examined from the porch.
+Look at the slide and press F to ride it in first person. Space skips the ride.
+
+Start Game uses scenes/midday_environment.tres for a sunny sky; Freeplay and
+the standalone preview retain SunsetEnvironment and SunsetSun.
+Press Escape in-game to unlock the mouse and open the temporary dither-strength
+slider. Escape or Resume returns to play. The contest timer continues while the
+slider is open, and the adjustment resets to the scene default on a new game.
+It affects the 3D view, not HUD elements. To set the default, select
+Dither/ScreenDither and edit its Shader Material's Strength; Dither Scale changes
+the pixel size. Set Strength to 0 to turn the effect off.
+
+BeachBoundary is an editor-only blue outline and translucent wall. Move or scale
+the node to change the actual player boundary, including the wider stick-hunt
+boundary. Keep it upright with nonzero width/depth and positive height. Player
+spawn points, the slide, and stations do not move automatically, so keep them
+inside it.
+The existing in-game wall appearance is unchanged. Thrown rocks also reflect
+off an invisible boundary around the outer terrain; its limits are in WorldShape.
+
+Gameplay still uses WorldShape for the water level, terrain heights, shoreline,
+dock position and gameplay placements. Moving or reshaping those features in
+the scene alone will not update the simulation; update WorldShape as well.
+Interactive stations and contest objects are created at runtime.
+
+To regenerate the initial scenery, run Godot with:
+  --path <project-directory> --script res://scripts/world/bake_lake_scene.gd
+Use a graphical renderer, not --headless: baking needs MultiMesh instance data.
+Regeneration preserves the imported cabin, Woods (the island foliage),
+BeachBoundary, Player, CabinSlide, sunset lighting and Dither, but overwrites
+the remaining scenery and both lake_terrain_*.res resources, including manual
+edits to them. Back up your work before regenerating.
+
+Run the focused checks with:
+  godot --headless --path <project-directory> res://tests/lake_test.tscn
+
+Workbench
+The workbench stands on the cabin porch (Workbench node in cabin_exterior.tscn,
+an instance of scenes/workbench.tscn). Move or rotate it like any node. Its model
+is built by scripts/world/workbench_model.gd; the workbench window shows the same
+bench. To regenerate scenes/workbench.tscn run:
+  godot --headless --path <project-directory> res://scripts/tools/build_workbench_scene.tscn
+
+Cabin interior
+scenes/cabin_interior.tscn is built from textured logs, planks and stone. Props
+you can use with F: the fire (light or put it out), the table lamp, bedside lamp,
+ceiling and wall lanterns, kitchen drawers, window curtains, armchairs and stools
+(F again to stand up), and things to read: the bookshelf, fish trophy, rock
+collection and fishing rods. They use scripts/world/prop_light.gd, prop_fireplace.gd,
+prop_slider.gd, prop_seat.gd and prop_note.gd; copy a node and edit its exported
+prompts and messages to add your own. To rebuild the whole room (this replaces
+manual edits) run:
+  godot --headless --path <project-directory> res://scripts/tools/build_cabin_interior.tscn
+
+Clearing behind the beach
+The area where players hunt for sticks is dressed at startup by
+scripts/world/clearing_decor.gd (called from Woods): grass, shrubs, ferns, flowers,
+mushrooms, pebbles, branches, a dirt path, a signpost, cairn, old oak, boulders,
+stumps, fallen logs, a fairy ring and a campsite. Its tunable counts and the
+campsite and path positions (WorldShape.CAMP_CENTER, WorldShape.PATH_POINTS) are at
+the top of the script. The ground shader paints the meadow, path and camp from the
+same data. Sticks get one to five leaves (StickData.MIN_LEAVES and MAX_LEAVES) and
+never spawn inside solid props.
+
+Textures
+assets/textures holds the generated logs, planks, shingles, stone, bark, rug and
+ground-detail images (shaders/cabin_wood.gdshader covers the cabin exterior and
+shaders/terrain.gdshader the ground). To regenerate them run:
+  godot --headless --path <project-directory> --script res://scripts/tools/generate_textures.gd
+then import them with: godot --headless --path <project-directory> --import
+Generator scenes run as scenes (not --script) because they use the game's autoloads.

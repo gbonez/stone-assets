@@ -1,0 +1,19 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/cabin_slide.gd" id="1"]
+[ext_resource type="PackedScene" path="res://assets/slide/slide_playground.glb" id="2"]
+
+[sub_resource type="BoxShape3D" id="Interaction"]
+size = Vector3(4.4, 3.2, 6.4)
+
+[node name="CabinSlide" type="StaticBody3D"]
+script = ExtResource("1")
+
+[node name="SlideModel" parent="." instance=ExtResource("2")]
+position = Vector3(0, 0, -2.5)
+rotation = Vector3(0, 3.14159, 0)
+scale = Vector3(0.5, 0.5, 0.5)
+
+[node name="Interaction" type="CollisionShape3D" parent="."]
+position = Vector3(-1, 1.5, -0.4)
+shape = SubResource("Interaction")

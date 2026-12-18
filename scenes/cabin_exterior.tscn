@@ -1,0 +1,446 @@
+[gd_scene load_steps=30 format=3]
+
+[ext_resource type="ArrayMesh" path="res://assets/cabin/cabin-only.obj" id="1_mesh"]
+[ext_resource type="Script" path="res://scripts/world/cabin_door.gd" id="2_door"]
+[ext_resource type="Shader" path="res://shaders/cabin_wood.gdshader" id="3_shader"]
+[ext_resource type="Texture2D" path="res://assets/textures/wood_logs_albedo.png" id="4_logs"]
+[ext_resource type="Texture2D" path="res://assets/textures/wood_logs_normal.png" id="5_logs_n"]
+[ext_resource type="Texture2D" path="res://assets/textures/wood_planks_albedo.png" id="6_planks"]
+[ext_resource type="Texture2D" path="res://assets/textures/wood_planks_normal.png" id="7_planks_n"]
+[ext_resource type="Texture2D" path="res://assets/textures/wood_shingles_albedo.png" id="8_shingles"]
+[ext_resource type="Texture2D" path="res://assets/textures/wood_shingles_normal.png" id="9_shingles_n"]
+[ext_resource type="Texture2D" path="res://assets/textures/rug_albedo.png" id="10_rug"]
+[ext_resource type="PackedScene" path="res://scenes/workbench.tscn" id="11_bench"]
+
+[sub_resource type="ShaderMaterial" id="Wood"]
+shader = ExtResource("3_shader")
+shader_parameter/logs_albedo = ExtResource("4_logs")
+shader_parameter/logs_normal = ExtResource("5_logs_n")
+shader_parameter/planks_albedo = ExtResource("6_planks")
+shader_parameter/planks_normal = ExtResource("7_planks_n")
+shader_parameter/shingles_albedo = ExtResource("8_shingles")
+shader_parameter/shingles_normal = ExtResource("9_shingles_n")
+shader_parameter/log_tint = Color(1.3, 1.1, 0.9, 1)
+shader_parameter/plank_tint = Color(1.3, 1.1, 0.88, 1)
+shader_parameter/shingle_tint = Color(0.85, 0.74, 0.66, 1)
+shader_parameter/log_tile = 1.2
+shader_parameter/plank_tile = 1.1
+shader_parameter/shingle_tile = 1.0
+shader_parameter/normal_strength = 1.0
+shader_parameter/wall_style = 0
+
+[sub_resource type="ShaderMaterial" id="PorchWood"]
+shader = ExtResource("3_shader")
+shader_parameter/logs_albedo = ExtResource("4_logs")
+shader_parameter/logs_normal = ExtResource("5_logs_n")
+shader_parameter/planks_albedo = ExtResource("6_planks")
+shader_parameter/planks_normal = ExtResource("7_planks_n")
+shader_parameter/shingles_albedo = ExtResource("8_shingles")
+shader_parameter/shingles_normal = ExtResource("9_shingles_n")
+shader_parameter/log_tint = Color(1.15, 0.97, 0.78, 1)
+shader_parameter/plank_tint = Color(1.3, 1.1, 0.88, 1)
+shader_parameter/shingle_tint = Color(0.85, 0.74, 0.66, 1)
+shader_parameter/log_tile = 1.2
+shader_parameter/plank_tile = 1.1
+shader_parameter/shingle_tile = 1.0
+shader_parameter/normal_strength = 1.0
+shader_parameter/wall_style = 0
+
+[sub_resource type="ShaderMaterial" id="DoorWood"]
+shader = ExtResource("3_shader")
+shader_parameter/logs_albedo = ExtResource("4_logs")
+shader_parameter/logs_normal = ExtResource("5_logs_n")
+shader_parameter/planks_albedo = ExtResource("6_planks")
+shader_parameter/planks_normal = ExtResource("7_planks_n")
+shader_parameter/shingles_albedo = ExtResource("8_shingles")
+shader_parameter/shingles_normal = ExtResource("9_shingles_n")
+shader_parameter/log_tint = Color(0.8, 0.6, 0.45, 1)
+shader_parameter/plank_tint = Color(0.78, 0.55, 0.37, 1)
+shader_parameter/shingle_tint = Color(0.85, 0.74, 0.66, 1)
+shader_parameter/log_tile = 1.2
+shader_parameter/plank_tile = 0.9
+shader_parameter/shingle_tile = 1.0
+shader_parameter/normal_strength = 1.0
+shader_parameter/wall_style = 1
+
+[sub_resource type="StandardMaterial3D" id="Iron"]
+albedo_color = Color(0.16, 0.16, 0.17, 1)
+metallic = 0.8
+roughness = 0.45
+
+[sub_resource type="StandardMaterial3D" id="LanternGlow"]
+albedo_color = Color(1, 0.82, 0.5, 1)
+emission_enabled = true
+emission = Color(1, 0.7, 0.3, 1)
+emission_energy_multiplier = 2.5
+
+[sub_resource type="PlaneMesh" id="MatPlane"]
+size = Vector2(0.9, 1.3)
+
+[sub_resource type="StandardMaterial3D" id="Mat"]
+albedo_texture = ExtResource("10_rug")
+roughness = 1.0
+
+[sub_resource type="BoxShape3D" id="StiltShape"]
+size = Vector3(0.51, 3.75, 0.5)
+
+[sub_resource type="BoxShape3D" id="SupportShape"]
+size = Vector3(0.25, 3.68, 0.25)
+
+[sub_resource type="BoxMesh" id="Box"]
+
+[sub_resource type="BoxShape3D" id="CabinShape"]
+size = Vector3(5.5, 2.1, 5.3)
+
+[sub_resource type="BoxShape3D" id="DeckShape"]
+size = Vector3(8.0, 0.16, 7.1)
+
+[sub_resource type="BoxShape3D" id="StairShape"]
+size = Vector3(1.35, 0.16, 6.3)
+
+[sub_resource type="BoxShape3D" id="LandingShape"]
+size = Vector3(1.7, 0.16, 2.0)
+
+[sub_resource type="BoxShape3D" id="PorchShape"]
+size = Vector3(3.8, 0.16, 3.4)
+
+[sub_resource type="BoxShape3D" id="RailEast"]
+size = Vector3(0.16, 1.15, 3.4)
+
+[sub_resource type="BoxShape3D" id="RailNorth"]
+size = Vector3(3.8, 1.15, 0.16)
+
+[sub_resource type="BoxShape3D" id="RailStair"]
+size = Vector3(1.45, 1.15, 0.16)
+
+[sub_resource type="BoxShape3D" id="RailSide"]
+size = Vector3(0.16, 1.15, 2.6)
+
+[sub_resource type="BoxShape3D" id="RailBack"]
+size = Vector3(7.5, 1.15, 0.16)
+
+[sub_resource type="BoxShape3D" id="RailWest"]
+size = Vector3(0.16, 1.15, 7.0)
+
+[sub_resource type="BoxShape3D" id="DoorShape"]
+size = Vector3(0.25, 2.0, 1.75)
+
+[node name="Cabin" type="Node3D"]
+
+[node name="CabinModel" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.58, 0)
+scale = Vector3(1.6, 1.6, 1.6)
+mesh = ExtResource("1_mesh")
+material_override = SubResource("Wood")
+
+[node name="WiderPorch" type="MeshInstance3D" parent="."]
+position = Vector3(4.9, 3.66, -1.7)
+scale = Vector3(3.8, 0.16, 3.4)
+mesh = SubResource("Box")
+material_override = SubResource("PorchWood")
+
+[node name="ClosedDoor" type="MeshInstance3D" parent="."]
+position = Vector3(2.38, 4.7, -0.1)
+scale = Vector3(0.12, 1.95, 1.7)
+mesh = SubResource("Box")
+material_override = SubResource("DoorWood")
+
+[node name="PorchRailings" type="Node3D" parent="."]
+
+[node name="FrontTop" type="MeshInstance3D" parent="PorchRailings"]
+position = Vector3(6.75, 4.82, -1.7)
+scale = Vector3(0.16, 0.16, 3.4)
+mesh = SubResource("Box")
+material_override = SubResource("PorchWood")
+
+[node name="NorthTop" type="MeshInstance3D" parent="PorchRailings"]
+position = Vector3(4.9, 4.82, -3.36)
+scale = Vector3(3.8, 0.16, 0.16)
+mesh = SubResource("Box")
+material_override = SubResource("PorchWood")
+
+[node name="StairTop" type="MeshInstance3D" parent="PorchRailings"]
+position = Vector3(6.05, 4.82, 0)
+scale = Vector3(1.45, 0.16, 0.16)
+mesh = SubResource("Box")
+material_override = SubResource("PorchWood")
+
+[node name="SideTop" type="MeshInstance3D" parent="PorchRailings"]
+position = Vector3(3.6, 4.82, 2.05)
+scale = Vector3(0.16, 0.16, 2.6)
+mesh = SubResource("Box")
+material_override = SubResource("PorchWood")
+
+[node name="BackTop" type="MeshInstance3D" parent="PorchRailings"]
+position = Vector3(-0.15, 4.82, 3.35)
+scale = Vector3(7.5, 0.16, 0.16)
+mesh = SubResource("Box")
+material_override = SubResource("PorchWood")
+
+[node name="WestTop" type="MeshInstance3D" parent="PorchRailings"]
+position = Vector3(-3.85, 4.82, -0.1)
+scale = Vector3(0.16, 0.16, 7)
+mesh = SubResource("Box")
+material_override = SubResource("PorchWood")
+
+[node name="PostFrontA" type="MeshInstance3D" parent="PorchRailings"]
+position = Vector3(6.75, 4.28, -3.35)
+scale = Vector3(0.16, 1.12, 0.16)
+mesh = SubResource("Box")
+material_override = SubResource("PorchWood")
+
+[node name="PostFrontB" type="MeshInstance3D" parent="PorchRailings"]
+position = Vector3(6.75, 4.28, 0)
+scale = Vector3(0.16, 1.12, 0.16)
+mesh = SubResource("Box")
+material_override = SubResource("PorchWood")
+
+[node name="PostFrontMiddle" type="MeshInstance3D" parent="PorchRailings"]
+position = Vector3(6.75, 4.28, -1.7)
+scale = Vector3(0.16, 1.12, 0.16)
+mesh = SubResource("Box")
+material_override = SubResource("PorchWood")
+
+[node name="PostStair" type="MeshInstance3D" parent="PorchRailings"]
+position = Vector3(5.35, 4.28, 0)
+scale = Vector3(0.16, 1.12, 0.16)
+mesh = SubResource("Box")
+material_override = SubResource("PorchWood")
+
+[node name="PostNorth" type="MeshInstance3D" parent="PorchRailings"]
+position = Vector3(3.1, 4.28, -3.36)
+scale = Vector3(0.16, 1.12, 0.16)
+mesh = SubResource("Box")
+material_override = SubResource("PorchWood")
+
+[node name="PostSideA" type="MeshInstance3D" parent="PorchRailings"]
+position = Vector3(3.6, 4.28, 0.75)
+scale = Vector3(0.16, 1.12, 0.16)
+mesh = SubResource("Box")
+material_override = SubResource("PorchWood")
+
+[node name="PostSideB" type="MeshInstance3D" parent="PorchRailings"]
+position = Vector3(3.6, 4.28, 3.35)
+scale = Vector3(0.16, 1.12, 0.16)
+mesh = SubResource("Box")
+material_override = SubResource("PorchWood")
+
+[node name="PostWestA" type="MeshInstance3D" parent="PorchRailings"]
+position = Vector3(-3.85, 4.28, -3.55)
+scale = Vector3(0.16, 1.12, 0.16)
+mesh = SubResource("Box")
+material_override = SubResource("PorchWood")
+
+[node name="PostWestB" type="MeshInstance3D" parent="PorchRailings"]
+position = Vector3(-3.85, 4.28, 3.35)
+scale = Vector3(0.16, 1.12, 0.16)
+mesh = SubResource("Box")
+material_override = SubResource("PorchWood")
+
+[node name="FrontLower" type="MeshInstance3D" parent="PorchRailings"]
+position = Vector3(6.75, 4.26, -1.7)
+scale = Vector3(0.12, 0.12, 3.4)
+mesh = SubResource("Box")
+material_override = SubResource("PorchWood")
+
+[node name="NorthLower" type="MeshInstance3D" parent="PorchRailings"]
+position = Vector3(4.9, 4.26, -3.36)
+scale = Vector3(3.8, 0.12, 0.12)
+mesh = SubResource("Box")
+material_override = SubResource("PorchWood")
+
+[node name="StairLower" type="MeshInstance3D" parent="PorchRailings"]
+position = Vector3(6.05, 4.26, 0)
+scale = Vector3(1.45, 0.12, 0.12)
+mesh = SubResource("Box")
+material_override = SubResource("PorchWood")
+
+[node name="SideLower" type="MeshInstance3D" parent="PorchRailings"]
+position = Vector3(3.6, 4.26, 2.05)
+scale = Vector3(0.12, 0.12, 2.6)
+mesh = SubResource("Box")
+material_override = SubResource("PorchWood")
+
+[node name="BackLower" type="MeshInstance3D" parent="PorchRailings"]
+position = Vector3(-0.15, 4.26, 3.35)
+scale = Vector3(7.5, 0.12, 0.12)
+mesh = SubResource("Box")
+material_override = SubResource("PorchWood")
+
+[node name="WestLower" type="MeshInstance3D" parent="PorchRailings"]
+position = Vector3(-3.85, 4.26, -0.1)
+scale = Vector3(0.12, 0.12, 7)
+mesh = SubResource("Box")
+material_override = SubResource("PorchWood")
+
+[node name="OriginalNorthLower" type="MeshInstance3D" parent="PorchRailings"]
+position = Vector3(-0.7, 4.26, -3.55)
+scale = Vector3(7.5, 0.12, 0.12)
+mesh = SubResource("Box")
+material_override = SubResource("PorchWood")
+
+[node name="PorchSupportA" type="MeshInstance3D" parent="."]
+position = Vector3(6.35, 1.84, -3.05)
+scale = Vector3(0.25, 3.68, 0.25)
+mesh = SubResource("Box")
+material_override = SubResource("PorchWood")
+
+[node name="PorchSupportB" type="MeshInstance3D" parent="."]
+position = Vector3(6.35, 1.84, -0.3)
+scale = Vector3(0.25, 3.68, 0.25)
+mesh = SubResource("Box")
+material_override = SubResource("PorchWood")
+
+[node name="Collision" type="StaticBody3D" parent="."]
+collision_mask = 0
+
+[node name="Building" type="CollisionShape3D" parent="Collision"]
+position = Vector3(-0.45, 4.7, -0.05)
+shape = SubResource("CabinShape")
+
+[node name="Deck" type="CollisionShape3D" parent="Collision"]
+position = Vector3(0, 3.66, -0.13)
+shape = SubResource("DeckShape")
+
+[node name="StairRamp" type="CollisionShape3D" parent="Collision"]
+position = Vector3(4.38, 1.85, 2.15)
+rotation = Vector3(0.7, 0, 0)
+shape = SubResource("StairShape")
+
+[node name="Landing" type="CollisionShape3D" parent="Collision"]
+position = Vector3(4.25, 3.66, -1.0)
+shape = SubResource("LandingShape")
+
+[node name="WiderPorch" type="CollisionShape3D" parent="Collision"]
+position = Vector3(4.9, 3.66, -1.7)
+shape = SubResource("PorchShape")
+
+[node name="FrontRail" type="CollisionShape3D" parent="Collision"]
+position = Vector3(6.75, 4.28, -1.7)
+shape = SubResource("RailEast")
+
+[node name="NorthRail" type="CollisionShape3D" parent="Collision"]
+position = Vector3(4.9, 4.28, -3.36)
+shape = SubResource("RailNorth")
+
+[node name="StairRail" type="CollisionShape3D" parent="Collision"]
+position = Vector3(6.05, 4.28, 0)
+shape = SubResource("RailStair")
+
+[node name="SideRail" type="CollisionShape3D" parent="Collision"]
+position = Vector3(3.6, 4.28, 2.05)
+shape = SubResource("RailSide")
+
+[node name="BackRail" type="CollisionShape3D" parent="Collision"]
+position = Vector3(-0.15, 4.28, 3.35)
+shape = SubResource("RailBack")
+
+[node name="WestRail" type="CollisionShape3D" parent="Collision"]
+position = Vector3(-3.85, 4.28, -0.1)
+shape = SubResource("RailWest")
+
+[node name="OriginalNorthRail" type="CollisionShape3D" parent="Collision"]
+position = Vector3(-0.7, 4.28, -3.55)
+shape = SubResource("RailBack")
+
+[node name="StiltFrontRight" type="CollisionShape3D" parent="Collision"]
+position = Vector3(3.525, 1.875, 2.47)
+shape = SubResource("StiltShape")
+
+[node name="StiltMiddleFront" type="CollisionShape3D" parent="Collision"]
+position = Vector3(0.195, 1.875, 2.54)
+shape = SubResource("StiltShape")
+
+[node name="StiltCenter" type="CollisionShape3D" parent="Collision"]
+position = Vector3(0.085, 1.875, -0.14)
+shape = SubResource("StiltShape")
+
+[node name="StiltFrontLeft" type="CollisionShape3D" parent="Collision"]
+position = Vector3(-3.535, 1.875, 2.47)
+shape = SubResource("StiltShape")
+
+[node name="StiltMiddleBack" type="CollisionShape3D" parent="Collision"]
+position = Vector3(-0.005, 1.875, -2.5)
+shape = SubResource("StiltShape")
+
+[node name="StiltBackLeft" type="CollisionShape3D" parent="Collision"]
+position = Vector3(-3.535, 1.875, -2.66)
+shape = SubResource("StiltShape")
+
+[node name="StiltBackRight" type="CollisionShape3D" parent="Collision"]
+position = Vector3(3.525, 1.875, -2.66)
+shape = SubResource("StiltShape")
+
+[node name="SupportA" type="CollisionShape3D" parent="Collision"]
+position = Vector3(6.35, 1.84, -3.05)
+shape = SubResource("SupportShape")
+
+[node name="SupportB" type="CollisionShape3D" parent="Collision"]
+position = Vector3(6.35, 1.84, -0.3)
+shape = SubResource("SupportShape")
+
+[node name="DoorFrame" type="MeshInstance3D" parent="."]
+position = Vector3(2.33, 4.75, -0.1)
+scale = Vector3(0.1, 2.12, 1.95)
+mesh = SubResource("Box")
+material_override = SubResource("PorchWood")
+
+[node name="DoorHandle" type="MeshInstance3D" parent="."]
+position = Vector3(2.47, 4.65, 0.5)
+scale = Vector3(0.06, 0.07, 0.24)
+mesh = SubResource("Box")
+material_override = SubResource("Iron")
+
+[node name="DoorHinges" type="Node3D" parent="."]
+
+[node name="HingeUpper" type="MeshInstance3D" parent="DoorHinges"]
+position = Vector3(2.46, 5.45, -0.9)
+scale = Vector3(0.05, 0.1, 0.22)
+mesh = SubResource("Box")
+material_override = SubResource("Iron")
+
+[node name="HingeLower" type="MeshInstance3D" parent="DoorHinges"]
+position = Vector3(2.46, 3.95, -0.9)
+scale = Vector3(0.05, 0.1, 0.22)
+mesh = SubResource("Box")
+material_override = SubResource("Iron")
+
+[node name="WelcomeMat" type="MeshInstance3D" parent="."]
+position = Vector3(3.25, 3.745, -0.1)
+mesh = SubResource("MatPlane")
+material_override = SubResource("Mat")
+
+[node name="PorchLantern" type="Node3D" parent="."]
+position = Vector3(2.5, 5.2, -1.5)
+
+[node name="Body" type="MeshInstance3D" parent="PorchLantern"]
+scale = Vector3(0.16, 0.26, 0.16)
+mesh = SubResource("Box")
+material_override = SubResource("LanternGlow")
+
+[node name="Cap" type="MeshInstance3D" parent="PorchLantern"]
+position = Vector3(0, 0.18, 0)
+scale = Vector3(0.22, 0.05, 0.22)
+mesh = SubResource("Box")
+material_override = SubResource("Iron")
+
+[node name="Light" type="OmniLight3D" parent="PorchLantern"]
+light_color = Color(1, 0.8, 0.5, 1)
+light_energy = 0.9
+omni_range = 6.0
+
+[node name="OriginalNorthTop" type="MeshInstance3D" parent="PorchRailings"]
+position = Vector3(-0.7, 4.82, -3.55)
+scale = Vector3(7.5, 0.16, 0.16)
+mesh = SubResource("Box")
+material_override = SubResource("PorchWood")
+
+[node name="Entrance" type="StaticBody3D" parent="."]
+position = Vector3(2.42, 4.75, -0.1)
+script = ExtResource("2_door")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Entrance"]
+shape = SubResource("DoorShape")
+
+[node name="Workbench" parent="." instance=ExtResource("11_bench")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4.9, 3.74, -2.7)

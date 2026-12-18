@@ -1,0 +1,25 @@
+[remap]
+
+importer="wavefront_obj"
+importer_version=1
+type="Mesh"
+uid="uid://drex1n1bt4x4a"
+path="res://.godot/imported/cabin-only.obj-17dbf7c16c16ca0a7d280c7fe8963ace.mesh"
+
+[deps]
+
+files=["res://.godot/imported/cabin-only.obj-17dbf7c16c16ca0a7d280c7fe8963ace.mesh"]
+
+source_file="res://assets/cabin/cabin-only.obj"
+dest_files=["res://.godot/imported/cabin-only.obj-17dbf7c16c16ca0a7d280c7fe8963ace.mesh", "res://.godot/imported/cabin-only.obj-17dbf7c16c16ca0a7d280c7fe8963ace.mesh"]
+
+[params]
+
+generate_tangents=true
+generate_lods=true
+generate_shadow_mesh=true
+generate_lightmap_uv2=false
+generate_lightmap_uv2_texel_size=0.2
+scale_mesh=Vector3(1, 1, 1)
+offset_mesh=Vector3(0, 0, 0)
+force_disable_mesh_compression=false

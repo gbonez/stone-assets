@@ -1,0 +1,1047 @@
+=====================================================================
+STONE SKIPPING CONTEST - IMPLEMENTATION PLAN (GODOT DEMO)
+=====================================================================
+Each numbered section below matches the numbered item in the original
+request. The request contains two items numbered "5" (workbench and
+contest official); they are labelled 5 (first) and 5 (second) here and
+the later items keep their original numbers (6, 7, 8).
+
+STATUS: M1 to M11 are done; see the "Build order" section for what
+each contains. Later milestones are still plan only.
+
+Terminology (confirmed by the requester):
+  - CONTEST  : the entire sequence in which players earn placement
+               points. The player with the most points after the
+               final round wins. A contest has one competition type
+               (longest throw, most skips, etc.), rolled when the
+               contest starts, and N rounds (1-5).
+  - ROUND    : one individual match within a contest. Each player
+               throws one rock per round. Round 1 is "vanilla", round
+               N is the "final" round.
+  - PREP     : the 5 minute timed phase before the rounds where the
+               player gathers, refines, and locks in rocks.
+
+---------------------------------------------------------------------
+0. ENGINE, CONSTRAINTS, AND PROJECT GROUND RULES
+---------------------------------------------------------------------
+Decisions
+  - Godot 4.x (4.3 or newer), GDScript, 3D project. Renderer: Forward+
+    (default). Nothing in the plan requires C#, GDExtension, or addons.
+  - No tool, library, engine, or package will be installed on this
+    machine. The Godot editor is NOT needed to produce the files; the
+    project is authored as plain text (project.godot, .gd, .gdshader,
+    a tiny .tscn). Nothing will be run or tested. If anything does get
+    installed for any reason during the work, it will be removed before
+    the task is reported as finished, and I will say so explicitly.
+  - Because nothing can be run, the code strategy is risk-reducing:
+      * Build most scenes in code (scripts that create nodes in
+        _ready()) instead of hand-writing large .tscn files, since
+        hand-written .tscn files are easy to get subtly wrong.
+      * Only a handful of tiny .tscn files (main scene, UI roots).
+      * Fully typed GDScript, small single-purpose scripts, no
+        engine-version-specific tricks, and a careful read-through of
+        every file after writing it.
+      * Pure-logic code (rock generation, scoring, tricks, throw
+        simulation) lives in scripts that do not touch the scene tree,
+        so they are easy to reason about by reading.
+  - No art or audio assets, and no sound at all in the demo. All
+    visuals are primitives, procedural meshes, procedural textures, and
+    shaders. Anything in this plan that mentions a sound is dropped.
+
+Proposed folder layout (inside transfer-repo/)
+  project.godot                 project settings, autoloads, layer names
+  scenes/main.tscn              tiny root scene that boots the game
+  scripts/autoload/             EventBus, GameManager, Inventory, Scoring
+  scripts/world/                environment, terrain, water, boundary
+  scripts/player/               player controller, HUD, viewmodel
+  scripts/rocks/                RockData, RockFactory, rock mesh builder
+  scripts/ui/                   rock picker, inventory, workbench,
+                                official dialogue, leaderboard, menus
+  scripts/contest/              contest definitions, rules, evaluator,
+                                bonus criteria, round director
+  scripts/throw/                throw styles, simulator, tricks, judges
+  scripts/ai/                   CPU player logic
+  shaders/                      water, boundary wall, ripple, target
+  data/                         trick list, throw style table, tuning
+
+Autoloads (global singletons)
+  - EventBus    : signals only (phase_changed, timer_tick, rock_added,
+                  prep_ended, round_started, throw_finished ...).
+                  Keeps UI and gameplay decoupled.
+  - GameManager : the master state machine (see section 2).
+  - Inventory   : the player's 12 slot array of RockData.
+  - Scoring     : points per player, round results, leaderboard data.
+
+Shared data types (Resources / plain classes)
+  - RockData     : id, seed, rock_type, mesh parameters, base colors,
+                   hidden stats, refined flag + which stat was refined,
+                   paint overlay image (nullable until first drawn).
+  - ThrowStyle   : name, power multiplier, launch angle range, spin,
+                   accuracy variance, contest affinities, trick bonus.
+  - ThrowResult  : everything measured during one throw (distance,
+                   bounces, landing point, airtime, tricks, etc.).
+  - PlayerInfo   : display name, color, is_human, skill profile.
+
+Input map (registered in code by scripts/autoload/input_setup.gd so
+project.godot stays small and hand-writable; no rebinding menu in the
+demo, a rebinding menu is a later feature)
+  move_forward/back/left/right = W/S/A/D, crouch = Left Ctrl or C,
+  inventory = E, trick_book = Tab, interact = Left Mouse, rotate_view
+  = Right Mouse, throw style 1-8 = keys 1..8, wheel up/down cycles
+  style.
+
+---------------------------------------------------------------------
+1. THE LAKE, AMBIANCE, AND PLAY BOUNDARY
+---------------------------------------------------------------------
+Goal: a believable small lake scene with a rocky beach, a dock + cabin,
+and woods, with an invisible play boundary that reveals itself near the
+player and behaves as a solid wall.
+
+1.1 Layout (top-down mental map)
+  - Near shore (where the player is): a curved, rocky beach strip
+    roughly 30 m wide and 8-10 m deep, sloping gently into the water.
+  - Lake: roughly 68 m x 88 m (an ellipse centered 40 m in front of
+    the beach) of open water so long throws have room. Far side: a
+    sandy/rocky far shore and a small island about 50 m out. Both are
+    needed because one contest asks players to land a stone on land at
+    a marked point.
+  - Left end of the beach: a wooden dock extending ~10 m into the water
+    and a small cabin on land beside it (judges and officials stand
+    near here).
+  - Behind/around the beach: a wooded ring (pines, a few deciduous
+    trees), a gentle hill behind them to hide the world edge.
+  - Props on the beach: driftwood logs, boulders, reeds near the
+    waterline, the workbench (section 5), the contest official
+    (section 5 second), the throw-line marker (section 6).
+
+1.2 Terrain
+  - One procedurally generated heightfield mesh (SurfaceTool/ArrayMesh)
+    built from a shaping function: lake basin carved by a smooth
+    distance falloff, beach slope on the near side, raised banks
+    behind, plus low-frequency FastNoiseLite for natural variation.
+  - Collision via HeightMapShape3D (cheap and robust) from the same
+    height array.
+  - Water depth near the playable shoreline is capped to ankle depth
+    (~0.15 m) out to the boundary; the lake deepens only further out,
+    where the player can never go.
+  - Material: a single shader using triplanar sand/pebble/gravel
+    blending driven by height and slope (wet darker band near the
+    waterline). Scattered pebbles/rocks via MultiMeshInstance3D.
+
+1.3 Water
+  - A large plane mesh at y = 0 with a spatial shader: gentle vertex
+    waves, fresnel reflection of the sky, depth-based color (shallow
+    turquoise to deep blue-green), soft foam line at the shore using
+    the depth texture, scrolling normal detail from noise textures.
+  - Gameplay physics treats the water surface as perfectly flat at
+    y = 0 (waves are visual only, tiny amplitude) so throw results are
+    deterministic.
+  - Wading feedback: while the player stands in water, speed is reduced
+    ~25% and small ripple particles appear around the cylinder.
+
+1.3b Dock, cabin, trees
+  - Dock: BoxMesh planks + cylinder posts, with StaticBody3D collision;
+    walkable only to the point inside the boundary.
+  - Cabin: boxes for walls, a prism mesh roof, a door and window
+    (flat colored boxes), small porch. Warm light (OmniLight3D) in the
+    window for atmosphere.
+  - Woods: MultiMeshInstance3D of simple low-poly pines (stacked cones
+    on a cylinder trunk) and rounder trees, scattered by seeded random
+    placement outside the play area, with a light vertex-sway shader.
+
+1.4 Lighting and ambiance
+  - DirectionalLight3D (late afternoon, shadows on), WorldEnvironment
+    with ProceduralSkyMaterial, light fog, mild glow, SSAO optional.
+  - Ambient particles: distance fog for mist, plus drifting motes
+    (GPUParticles3D) near the beach. No audio.
+
+1.5 Play boundary
+  - Defined as a closed polygon of points in the XZ plane that encloses
+    the beach, a strip of ankle-deep water, and the base of the dock.
+  - Collision: one StaticBody3D with a BoxShape3D per polygon segment
+    (tall, ~6 m, thin). Acts as a real wall: the CharacterBody3D slides
+    along it.
+  - Visual: a generated vertical ribbon mesh following the same polygon
+    (SurfaceTool). Spatial shader, unshaded, blend_mix, no depth write,
+    double sided.
+      * Alpha = smoothstep of distance between the fragment and the
+        player position. The player position is pushed every frame to
+        the wall's ShaderMaterial, so the wall is fully invisible when
+        the player is far from it (beyond ~5 m) and fades in as the
+        player approaches.
+      * Look: slight cyan/amber tint, scrolling hexagon or diagonal
+        grid pattern (animated with TIME), soft pulsing, fresnel edge
+        glow, so it reads as "you cannot go further".
+      * When the player's slide collision hits the wall, a short
+        intensity pulse (spike in a uniform, decaying) plays at the
+        impact point.
+  - Verification by reading: ensure the wall collision layer is
+    separate (layer "boundary") so rock-throw simulation and raycasts
+    ignore it.
+
+---------------------------------------------------------------------
+2. CONTEST ROLL, ANNOUNCEMENT, AND START SEQUENCE
+---------------------------------------------------------------------
+Competition types (enum ContestType)
+  LONGEST_THROW, MOST_SKIPS, TRICKSHOT, TARGET_PRACTICE,
+  MOVING_TARGET, LAND_ON_SPOT.
+(The request listed "longest distance", "most skips", "coolest tricks",
+"hit a target in the water" - which is split into stationary and moving
+target in section 7 - and "land the stone on land at a certain point".)
+
+Contest setup (in GameManager, after name entry in section 8)
+  1. Roll the competition type uniformly at random.
+  2. Roll N = number of rounds, uniform integer 1..5.
+  3. Pre-roll the per-round modifiers (see section 7): round 1 never
+     bonus; each later round has a 1 in 6 chance of an active bonus and
+     a randomly selected eligible bonus criterion. Hidden until that
+     round begins.
+
+Announcement and "ready, set, go"
+  - A large Label centered near the top of the HUD shows the contest
+    name (for example "MOST SKIPS"), with a short subtitle line
+    describing the goal. It scales in with a Tween (pop + slight
+    overshoot).
+  - After ~2.5 s, a Tween shrinks and moves it to the top-left HUD slot
+    (position, scale, font size or scale transform, ease-in-out ~0.8 s)
+    where it stays as the goal label.
+  - Then a Ready / Set / Go sequence using center labels, each with a
+    scale-pop and fade, ~0.9 s apiece.
+  - On "Go": emit prep_started, unfreeze the player, start the 5:00
+    countdown.
+
+State machine (GameManager.phase)
+  MENU -> ANNOUNCE -> READY_SET_GO -> PREP -> ROUND_INTRO ->
+  ROCK_SELECT -> TURNS (4 throws) -> ROUND_RESULTS -> LEADERBOARD ->
+  (repeat per round) -> FINAL_RESULTS -> back to MENU or quit.
+  Every system checks the phase before reacting to input (the player
+  controller only moves in PREP, throw input only in TURNS, etc.).
+
+---------------------------------------------------------------------
+3. PLAYER, CONTROLS, HUD, AND INVENTORY
+---------------------------------------------------------------------
+3.1 Player controller
+  - CharacterBody3D with a CylinderShape3D collider and a gray
+    CylinderMesh. The mesh is hidden from the player's own camera using
+    a visual layer / camera cull mask so the first-person view is not
+    blocked, but it is visible to others (CPUs/judges do not care, but
+    it keeps the model consistent for any future third-person use).
+  - Camera3D on a head pivot at ~1.6 m. Mouse captured. Yaw rotates the
+    body, pitch rotates the head pivot, clamped to about +/- 85 degrees.
+    Sensitivity constant in a settings script.
+  - Movement: WASD relative to facing, ~4 m/s walk, ~2 m/s crouched.
+    Gravity applied; no jumping (not requested).
+  - Crouch: Left Ctrl lowers the camera pivot (to ~1.0 m) and shrinks
+    the collider height with a smooth lerp.
+  - Crouch is bound to both Left Ctrl and C (confirmed), because on
+    macOS Ctrl + Left Click is treated as a right click. The controls
+    hint lists both.
+  - Freeze rule: player_can_act is false in every phase except PREP
+    (and when a full-screen UI is open, movement/look are paused and
+    the mouse is released).
+
+3.2 HUD (CanvasLayer with Control anchors)
+  - Top-left: goal label (contest name; target of the shrink animation
+    from section 2).
+  - Top-middle: timer "M:SS" counting down from 5:00; turns red and
+    pulses in the last 30 s.
+  - Top-right: "Rounds: N" (during rounds becomes "Round i / N").
+  - Center: crosshair (small dot + ring drawn in _draw()).
+  - Below crosshair: contextual prompt label (for example "Examine
+    stones [Click]", "Use workbench [Click]").
+  - Tab opens the trick book (section 7.3b) during PREP and before
+    each throw.
+  - Interaction: a RayCast3D from the camera (about 3 m reach) checks
+    for interactable nodes in an "interactable" collision layer; each
+    interactable exposes a prompt string and an interact() method.
+    LEFT CLICK triggers it.
+
+3.3 Inventory (E)
+  - Inventory autoload: Array of 12 slots, each RockData or null.
+    Starts empty. API: add_rock(), remove_rock(), free_slots(),
+    is_full(), has_at_least(n).
+  - UI: dark overlay with a 4 x 3 grid of slot panels, an empty-slot
+    style, and a title "Pockets (x/12)". Opens/closes with E (and Esc).
+    While open, player movement and look are paused and the mouse is
+    visible.
+  - Slot contents will render as a small rock icon (see section 4:
+    each rock icon is a thumbnail captured once from a SubViewport and
+    cached as an ImageTexture).
+  - Slot actions: left click selects; a small context panel offers
+    "Drop" (section 4 describes the warning dialog). During the contest
+    rounds (section 6) the same grid is reused as the rock picker.
+  - Closing the UI always restores mouse capture and player control.
+
+---------------------------------------------------------------------
+4. FINDING AND EXAMINING ROCKS
+---------------------------------------------------------------------
+4.1 Triggering the search
+  - Condition: the player is on the beach (inside an "rock_zone"
+    Area3D), is not in the timer-ended phase, and the camera pitch is
+    below about -55 degrees (looking at the ground by their feet).
+  - Then the contextual prompt shows "Examine stones [Click]" under the
+    crosshair. Left click opens the Rock Picker window.
+
+4.2 Rock Picker window
+  - Full-screen dark translucent ColorRect (about 60% black) with a
+    centered panel. Mouse visible, player frozen.
+  - A single SubViewport scene (its own World3D) holds a gravelly
+    "ground tray" with 10 rocks laid out in a 5 x 2 grid and a fixed
+    top-down-ish camera. Clicking a rock (raycast from the viewport
+    camera using the mouse position mapped into the viewport) toggles
+    selection; selected rocks lift slightly and get an outline or glow;
+    hovering rotates the rock slowly so the player can inspect it.
+  - Controls: "Take selected" and "Close". Selected count is shown as
+    "Selected: k / free slots: f". The player cannot select more than
+    f rocks (extra clicks give a brief shake).
+  - Rocks left behind are discarded when the window closes. Clicking
+    the stones again generates a fresh batch of 10 (time is the cost).
+
+4.3 Full inventory
+  - If Inventory.is_full() when the player clicks to search, do not open
+    the window. Show a prompt panel: "Your pockets are full. Empty your
+    pockets before looking for more rocks." (auto-hides after ~3 s or
+    on click). If the inventory has k free slots, the picker allows up
+    to k selections.
+
+4.4 Drop warning
+  - Dropping happens from the inventory screen. A confirmation dialog:
+    "Drop this rock? It will disappear forever, along with any
+    drawings you added." with "Keep it" and "Drop it" buttons. Only on
+    confirmation is the slot cleared. No rock ever returns to the
+    world.
+
+4.5 Procedural rock generation (RockFactory)
+  Stats first, then looks, so there is a subtle (not exact) link
+  between how a rock looks and how it performs.
+  a) Pick a rock_type with weights typical of lake shores:
+       granite (speckled gray/pink), slate (dark blue-gray, flat),
+       sandstone (tan/orange), quartzite (white/cream, veined),
+       basalt (very dark), limestone (pale gray), river rock (mixed
+       brown/gray), greenstone (muted green).
+  b) Roll hidden stats, each on a 1-100 scale, using a triangular or
+     clamped gaussian (mean ~50, sd ~18) so extremes are rare, then
+     apply small per-type biases (slate tends smooth/flat, basalt
+     tends heavy, quartzite tends cool, granite tends handy).
+       smoothness : glides over water, fewer energy losses on bounce
+       lightness  : easier to throw faster/farther (lower mass)
+       handiness  : grip/precision, tighter aim error
+       coolness   : multiplier on trick combo score
+     Additional attributes I suggest adding:
+       balance    : spin stability; reduces wobble, helps skips,
+                    distance, and clean landing of tricks
+       luck       : small hidden random swing applied to the final
+                    outcome for variety (kept small so it never
+                    dominates)
+     Also derived (not rolled): flatness and size, taken directly from
+     the generated mesh dimensions (see c). Flat rocks bounce better.
+  c) Mesh: start with a subdivided sphere (or icosphere) built with
+     SurfaceTool, scale it on three axes to an ellipsoid (flat range
+     roughly 0.25-1.0 thickness ratio; longest axis 4-9 cm to be hand
+     sized, scaled up for visibility in the picker), then displace
+     vertices with seeded FastNoiseLite for lumpy natural edges, plus a
+     bias that flattens the underside slightly. Normals recalculated.
+     Looks driven by stats (about 60% stat-driven, 40% random):
+       higher smoothness -> lower noise amplitude, lower roughness
+       value (shinier); higher lightness -> smaller/thinner;
+       higher coolness -> more interesting banding/veining/colors.
+  d) Color/texture: a per-rock base albedo Image (for example 256 x
+     256) baked from noise: base color from the rock_type palette with
+     variation, speckles, banding, optional vein lines. The spherical
+     UV mapping on the mesh is generated in the same builder (accepting
+     minor distortion at the poles).
+  e) Collision: no physics body needed on rocks; interaction in the
+     picker uses an Area3D/StaticBody3D with a simple sphere shape per
+     rock.
+  f) Rock stays a data object (RockData). A "RockView" helper builds a
+     MeshInstance3D from RockData whenever one is needed (picker,
+     workbench, viewmodel, thrown rock), so the same rock always looks
+     identical because of the stored seed + mesh parameters + base
+     color + paint overlay.
+
+---------------------------------------------------------------------
+5 (first). WORKBENCH: REFINING ROCKS
+---------------------------------------------------------------------
+5.1 World object
+  - A wooden bench with a vise and tools built from BoxMesh and
+    CylinderMesh, placed on the beach near the cabin, inside the
+    boundary. It sits in the interactable layer; the prompt reads "Use
+    workbench [Click]".
+
+5.2 Workbench window (modal, like the rock picker)
+  - Dark overlay, then a SubViewport scene that frames a close-up of
+    the bench top: a vise/slot in the center, tools laid out along the
+    side (chisel, polish tin, clay tub, and others), subtle lamp
+    light, wooden table texture from procedural noise, so it feels like
+    sitting at the bench.
+  - Left side panel lists inventory rocks (reuse the inventory slot
+    widget). Clicking a rock moves it into the bench slot (it is
+    temporarily removed from the inventory, held by the workbench
+    controller). A rock already refined is shown greyed out with the
+    reason ("Already refined") and cannot be placed.
+  - "Remove rock" returns it to the inventory (same slot).
+  - Entry snapshot: when a rock is inserted, store a deep copy of its
+    RockData (including paint). This is used for the interruption rule
+    below.
+
+5.3 Cosmetic drawing (a)
+  - Rock displayed large in the bench viewport; a 12 swatch color
+    palette (fixed Color array: red, orange, yellow, green, teal, blue,
+    purple, pink, brown, white, gray, black) plus brush size (3
+    presets).
+  - Rotate rock: drag with RIGHT mouse (or arrow keys) to turn it any
+    direction (trackball style rotation of the node).
+  - Paint: drag with LEFT mouse on the rock.
+      * Method: a transparent paint overlay Image (512 x 512 RGBA) per
+        rock stored in RockData. The rock material blends the base
+        albedo with the paint overlay in a shader.
+      * Picking the paint spot: since the mesh is procedural, do a
+        manual ray vs triangle intersection (Geometry3D function) in the
+        rock's local space against the mesh arrays and interpolate the
+        UV from the hit triangle. This does not rely on collision
+        shapes.
+      * Interpolate between successive mouse samples to avoid gaps,
+        stamp a soft round brush into the Image, and upload with
+        ImageTexture.update().
+      * No eraser and no undo, because marks are permanent. The rock
+        keeps its drawings in RockData for the rest of the contest,
+        until dropped.
+  - Painting is always available while the rock is on the bench and is
+    NOT locked by refining (see 5.4 ordering note).
+
+5.4 Gameplay refinement (b)
+  Panel of "apply" options. The player may choose exactly one; it adds
+  to one hidden stat (roughly +20 to +30, clamped to 100, random in
+  that range) and the rock is flagged refined with the chosen stat.
+    - Chisel         : + smoothness
+    - Rock Polish    : + lightness (throw power/distance)
+    - Clay Coat      : + handiness (precision)
+    - Spin Grooves   : + coolness (my addition for tricks - carve
+                       shallow spiral grooves for style)
+    - Balance Putty  : + balance (my addition for the extra attribute;
+                       stability across skips/distance/tricks)
+  - Applying shows a short tool animation in the bench viewport (the
+    chisel taps with sparks/dust particles, polishing cloth swirls, a
+    clay brush dab) and a progress bar for ~2 s, then a message
+    ("The rock feels different..."). The actual number is never shown.
+  - Ordering note: because the bench can no longer be used for a rock
+    after refining, the UI shows a confirmation before any gameplay
+    refinement: "This is permanent. After this you can no longer use
+    the workbench on this rock. Finish any drawing first." Drawing
+    before refining is therefore the intended flow.
+  - Once refined, the rock keeps working in the contest normally but
+    is rejected by the workbench slot from then on.
+
+5.5 Timer interruption rule
+  - EventBus.prep_ended is listened to by the workbench controller. If
+    the window is open and a rock is in the slot, it immediately closes
+    the window, puts the rock back in the inventory, and cancels any
+    refinement that was still in progress. As built, the stat change
+    is only applied when the 2 second improvement animation finishes,
+    so cancelling it needs no snapshot: nothing was changed yet. Same
+    cleanup is done for the rock picker window
+    (unselected rocks are discarded, nothing is added) and the
+    inventory/dialogs.
+  - Drawings are KEPT (confirmed preference). Because the paint overlay
+    is stored directly on the rock as it is drawn, this costs nothing
+    extra.
+
+---------------------------------------------------------------------
+5 (second). CONTEST OFFICIAL AND LOCKING IN ROCKS
+---------------------------------------------------------------------
+5.6 World object
+  - A purple CylinderMesh (with a small hat or clipboard box on top for
+    readability) standing on the beach near the cabin, in the
+    interactable layer. Prompt: "Talk to the official [Click]".
+
+5.7 Dialogue panel
+  - Text box with the official's lines (typed out with a character-by-
+    character tween). Content:
+      "This contest has N round(s). You need at least N rocks. You have
+       X."
+  - Buttons:
+      * "Lock in my rocks" - enabled only if the inventory has at least
+        N rocks. A confirm step: "You cannot gather or refine rocks
+        after locking in." If confirmed, prep phase ends immediately
+        (same path as the timer ending, minus any forced rock grants).
+      * "Not yet" - closes the dialogue.
+      * If X < N the lock-in button is disabled, with text showing how
+        many more rocks are needed.
+
+5.8 Timer expiry grant
+  - When prep ends (timer reaches 0 or early lock-in), GameManager
+    calls the official logic: missing = max(0, N - Inventory.count). If
+    missing > 0, RockFactory generates that many random rocks (average
+    quality, no bias), adds them, and shows a message: "The official
+    handed you k rock(s)." The count can never exceed 12 because N is at
+    most 5.
+  - Total rocks in the pocket (up to 12) all remain available for the
+    rounds; extras are simply unused.
+
+5.9 CPU preparation (so the CPU players are fair)
+  - At lock-in, each CPU receives N rocks, produced by "best of K"
+    sampling from RockFactory weighted toward the contest's relevant
+    stats (K depends on CPU skill), plus one simulated refinement on
+    their best rock. This mimics the time a human would spend.
+  - Visual: while PREP runs, CPU cylinders wander between a few beach
+    waypoints with a simple tween/timer, optionally pausing as if
+    searching.
+
+---------------------------------------------------------------------
+6. THE THROWING MINIGAME
+---------------------------------------------------------------------
+6.1 Round flow (RoundDirector)
+  1. ROUND_INTRO: banner "Round i of N", and bonus announcement if a
+     bonus is active ("BONUS: Most Bounces +3 points"). Contest-specific
+     world objects spawn (bullseye, moving target, land marker).
+  2. ROCK_SELECT: the inventory grid reopens as a picker listing only
+     rocks still in the inventory. Click to choose. A rock can only be
+     thrown once per contest: when it is thrown it is removed from the
+     inventory and cannot be used again in later rounds. Rocks that
+     are never thrown simply stay in the inventory until the contest
+     ends.
+  3. TURNS: order Player, Red, Blue, Green (the same order each round
+     for simplicity). The active thrower stands at a fixed throw marker
+     on the beach (a small marked spot in the sand), while the others
+     stand in a line beside it.
+  4. When all four rocks are resolved, move to ROUND_RESULTS (section
+     7).
+
+6.2 Viewmodel: rock in hand (bottom right)
+  - A second SubViewport with its own camera and a transparent
+    background, displayed in a TextureRect in the bottom-right of the
+    HUD. It contains a simple hand (capsule/box fingers) holding the
+    selected rock (via RockView).
+  - Animations done by tweens/AnimationPlayer built in code, per throw
+    style: idle bob, wind-up on pressing and holding (pull back, rotate
+    wrist, slight tremble at max power), release (fast swing and hand
+    empties).
+  - Rock in the hand updates whenever the player picks a different rock.
+
+6.3 Aim and power
+  - Mouse moves an aim reticle within limits (yaw about +/- 35 degrees
+    from the lake direction, pitch within the selected style's angle
+    range). Camera follows the aim.
+  - Hold LEFT MOUSE to charge a power meter shown near the crosshair:
+    a bar filling to the top and bouncing back (ping-pong) at a style
+    dependent rate, with a "sweet spot" band marked. Releasing inside
+    the sweet spot reduces aim error and boosts spin quality.
+  - Release LEFT MOUSE to throw.
+
+6.4 Eight throw styles (table in data/throw_styles.gd)
+  Select with keys 1-8 or mouse wheel (UI bar along the bottom with
+  icons and names; selected style highlighted).
+    1. Lob          : high arc, long airtime, low skip chance; great
+                      for tricks (a lot of airtime) and target landing
+                      in the water.
+    2. Underhand    : low, gentle; moderate accuracy, good for skips
+                      near the shore, weak power.
+    3. Sidearm      : the classic skipping throw; low angle, good spin,
+                      best baseline for skips.
+    4. Spin Throw   : extra spin, strong stability; good for skips and
+                      long throws but harder to aim.
+    5. Precision    : slow meter, small sweet spot, minimal aim error;
+                      best for target practice, moving target, land on
+                      spot.
+    6. Trickshot    : medium arc, extra airtime, trick score multiplier
+                      (and a small penalty for distance).
+    7. Overhand Heave: maximum power, high speed; best for longest
+                      throw but low accuracy.
+    8. Wrist Flick  : fast, very shallow angle; many tiny bounces, low
+                      distance per bounce; best for most skips with
+                      high smoothness.
+  Each style is data: power_mult, angle_min, angle_max, spin,
+  accuracy_sigma, meter_speed, sweet_spot_width, trick_mult,
+  stat weights. Tuning constants only, no per-style code branches.
+
+6.5 Launch computation (pure function)
+  launch_speed = base * style.power_mult * power * f(lightness)
+  launch_angle = from the aim pitch, clamped to the style range
+  aim_error    = gaussian(sigma) where sigma = style.accuracy_sigma
+                 scaled down by handiness and sweet spot, scaled up if
+                 power is maxed out
+  spin         = style.spin * g(balance)
+
+6.6 Throw simulation (ThrowSimulator)
+  - Deterministic fixed-timestep simulation (1/120 s) run instantly at
+    the moment of release. It produces a recorded trajectory (list of
+    position/rotation samples with timestamps) plus an event timeline:
+      * takeoff, each water contact (bounce), each hop (start/end time,
+        apex, length), final event (sink or land on ground), whether
+        the rock passed through target hit zones, and per-hop airtime.
+  - Physics model per step: gravity, light air drag, spin-based
+    stability. At water contact (y <= 0):
+      * impact angle = angle between velocity and water plane
+      * a stone bounces if impact angle < critical angle AND horizontal
+        speed > minimum speed. Critical angle grows with smoothness,
+        flatness, balance, and spin.
+      * on bounce: reflect vertical velocity with restitution, lose
+        horizontal speed by friction (smoother = less loss), decay
+        spin. Each bounce increments the bounce count. Each bounce
+        spawns a ripple ring (shader on a quad) and splash particles.
+      * otherwise the rock sinks: a splash and the final position is
+        recorded.
+      * if the rock reaches terrain above water level it stops there
+        ("landed on solid ground").
+  - Moving target support: the target's position is a pure function of
+    time (for example a looped sine path along the lake), so the
+    precomputed trajectory can test hits at each timestep.
+  - Because tricks do not change the physics (they affect score only,
+    see section 7), the human's flight can be precomputed at release,
+    then played back visually while input is recorded against playback
+    time. CPU throws use the same simulator, so no special-case code.
+
+6.7 Camera follow and presentation
+  - On release, a chase Camera3D replaces the first-person camera: it
+    follows the rock from behind and above with smoothing, stays
+    behind it through bounces, and eases to a framing shot of the
+    final splash for ~1.5 s with a result popup ("6 skips - 34.2 m").
+  - CPU turns use the same follow camera; a "Space to speed up" option
+    shortens the CPU turns.
+  - World rock for the flight is a RockView node moved along the
+    recorded trajectory; for tricks the visual child node rotates in
+    flips and spins (see section 7 trickshot).
+
+6.8 CPU throws (scripts/ai)
+  - Chooses a rock and style via stat weights for the contest, aims at
+    the target or direction (with a deliberate error from skill),
+    picks a power with a noise, and calls the same launch and
+    simulation functions. For trickshot contest, simulates inputting
+    random combos from the trick list with a success probability that
+    depends on skill.
+  - Each CPU has a skill profile (Red: strong power, Blue: precise,
+    Green: tricky) that scales the noise. A global difficulty constant
+    controls how the CPUs perform relative to the player.
+
+---------------------------------------------------------------------
+7. SCORING, CONTESTS, TRICKS, AND BONUSES
+---------------------------------------------------------------------
+7.1 Placement points
+  - Placement points scale with the number of players P (confirmed):
+    1st = P, 2nd = P - 1, ... last = 1. In the demo P = 4 (4, 3, 2, 1);
+    with 16 players 1st would be worth 16. Scoring takes the player
+    count as a parameter and never hard-codes 4.
+  - Final round (round N): placement points are doubled.
+  - Round 1: vanilla, no modifications (no bonus). If N = 1, the only
+    round is both first and final; I treat "vanilla" as winning, so
+    placement points are doubled but there is no bonus.
+  - Ties (confirmed): players with equal metrics share the highest
+    placement points of the places they occupy, and the next player
+    skips the places taken. Example with 4 players: Red and Blue tie
+    for the best result. Both get 1st place points (4 each). The next
+    player is placed 3rd (2 points), not 2nd, and the last player
+    gets 1 point. If the tie is for 2nd, one player gets 4 and the
+    two tied players both get 3.
+  - Scoring autoload keeps total points per player and a per-round log
+    (placement points, bonus points) for the leaderboard.
+
+7.2 Contest evaluators (ContestEvaluator)
+  A function maps each ThrowResult to a sortable metric. Highest metric
+  is first place unless noted.
+  - LONGEST_THROW   : straight-line distance from throw point to the
+                      final landing/sinking position. Farthest = 1st.
+  - MOST_SKIPS      : bounce count on the water until sinking or
+                      reaching solid ground. Most = 1st.
+  - TARGET_PRACTICE : each round a transparent bullseye target decal is
+                      placed on the water at a random point in a
+                      reachable range (about 15-40 m away, inside the
+                      lake). Metric is the distance from the final
+                      resting point to the bullseye center. Smallest
+                      distance = 1st.
+  - MOVING_TARGET   : a floating moving target (small buoy-with-flag or
+                      duck raft) follows a looped path. A throw that
+                      touches it at any time during flight scores 1st
+                      place points, a miss scores last place points.
+                      All hitters share 1st points.
+  - TRICKSHOT       : see 7.3 for the trick system. Metric is the
+                      players's total trick score from the judges (3-30).
+  - LAND_ON_SPOT   : each round a marker is placed on the far shore or
+                      island. Metric is the distance from the final
+                      position to the marker. A rock that sinks has a
+                      large penalty added to its distance so that any
+                      rock that reaches land beats any rock that sinks.
+                      Smallest = 1st.
+
+7.3 Trick system (TrickSystem)
+  - Inputs: while the human's rock is in the air (not in a water
+    contact), W/A/S/D presses are recorded with timestamps. Pressed
+    keys are shown as small key icons near the bottom center so players
+    can see their input echo.
+  - Matching: a rolling buffer of the most recent inputs is checked
+    against the trick library; a trick is detected when the end of the
+    buffer matches a combo sequence. The buffer is cleared after each
+    completed trick and after about 0.6 s of no input. To handle
+    shorter combos that are prefixes of longer combos, a short commit
+    delay (about 0.35 s) waits for a continuation; if none arrives the
+    shorter trick is awarded. A start-up assertion checks that there are
+    no duplicate sequences.
+  - A combo needs at least 3 inputs. 26 combos total (draft below).
+  - Visual response: when a trick completes, the visual rock child
+    node plays a rotation tween chosen from the combo (flip around the
+    X axis, spin around Y, corkscrew around Z, etc.) and the trick name
+    plus combo points flash in the center of the screen for ~1 s.
+  - Hidden combo score: the total is never shown to the player, only
+    the individual trick popup (as asked).
+  - Per trick points = base_points x airtime_factor x repeat_factor x
+    rock_coolness_factor x style_trick_mult.
+      * airtime_factor rewards the same combo performed with LESS
+        airtime: airtime_factor = clamp(reference_airtime / hop_airtime,
+        0.75, 2.0), where hop_airtime is the airtime of the flight (the
+        hop) in which the combo finished.
+      * repeat_factor = 1.0 for the first time, 0.5 for repeating the
+        same trick again in this throw (discourages spamming).
+      * rock_coolness_factor = 0.8 + 0.5 * (coolness / 100).
+  - Draft trick list (W forward, A left, S back, D right):
+      3 inputs (base 10-14):
+        Pop Shove-It         A D A            10
+        Nollie Nudge         W W S            10
+        Heelflip Hop         D A D            12
+        Stone Slide          S W S            12
+        Tiny Twister         A W D            14
+        Boardslide Bob       D S A            14
+      4 inputs (base 20-30):
+        Rock Flip            W A S D          20
+        Reverse Rock Flip    W D S A          20
+        Gravel Grinder       W S W S          22
+        Double Dip           S S W W          22
+        Corkscrew            A W D S          24
+        Zig Zag Zip          A D A D          24
+        Skipper's Salute     W W A D          26
+        Moonwalk Pebble      S A S D          28
+        Pinwheel             D W A S          30
+      5 inputs (base 40-52):
+        Triple Twist         A A D D W        40
+        Skimmer Supreme      W A W D W        45
+        Boulder Buster       W W S S A        48
+        Lakeside Loop        W D S A W        50
+        Hurricane Hop        S A W D S        52
+      6 inputs (base 75-95):
+        Tidal Wave           W A S D W A      75
+        Stone Cold Spiral    A W D S A W      80
+        Double Cork          W S A D W S      85
+        Skip-Master Special  W W A A S S      95
+      7 inputs (base 130-150):
+        The Lake Monster     W A S D S A W    130
+        Grand Slam Skipper   A D W S D A W    150
+    These are first drafts; names and numbers are data and are tuned in
+    a single data file.
+  - Complexity rating = number of inputs and direction changes; this is
+    used by the "most complex trick" bonus.
+
+7.3b Trick book (confirmed)
+  - A panel opened with Tab, listing every trick with its name and its
+    input sequence drawn as W/A/S/D key icons, grouped by number of
+    inputs. It is a read-only reference (it never shows scores).
+  - Available during PREP and during ROCK_SELECT / before each throw
+    in TURNS (when the player is about to throw), not while the rock
+    is in flight. While open, the game is paused for the player in the
+    same way as the inventory window.
+  - Built from the same trick data table that TrickSystem uses, so the
+    two can never disagree.
+
+7.4 Judges and trick score (TRICKSHOT)
+  - Three NPC judges (beige, tan, and olive cylinders, standing at the
+    dock) each hold up a square card showing 1-10 after the rock sinks.
+    The cards are Label3D on quads that rise/flip up one after the
+    other, then the sum is shown as "Trick score: X / 30" for that
+    player.
+  - Each judge picks a number from a range determined by the player's
+    total hidden combo score, with thresholds so that doing nothing
+    gives low numbers and a great run gives 8-10 from each judge. Draft
+    tiers (tunable after reading simulated CPU values):
+        combo total 0       : 1-2
+        1-29                : 2-4
+        30-79               : 3-6
+        80-149              : 5-7
+        150-249             : 6-9
+        250-399             : 7-10
+        400+                : 8-10
+    Each judge adds a personal harshness offset (-1, 0, +1) and random
+    jitter (+/- 1), clamped to 1-10. Higher tiers are clamped so every
+    judge gives at least 8 at the top tier.
+  - The player with the highest trick score each round is 1st. Ties
+    follow 7.1.
+
+7.5 Bonus rounds
+  - Round 1: never active. Rounds 2..N: random roll of 1 in 6.
+  - When active, one criterion is chosen at random from the eligible
+    list for the current contest type. Criteria that duplicate the
+    contest's own metric are excluded (for example "most bounces" is
+    excluded in MOST_SKIPS, "farthest rock" is excluded in
+    LONGEST_THROW, "most tricks" is excluded where it equals the
+    contest metric). This keeps the bonus a "non contest type"
+    criterion as requested.
+  - Announced in the ROUND_INTRO banner. The player(s) with the best
+    value for that criterion get +3 points (+6 in the final round).
+    Ties: all tied players receive it.
+  - Criteria list (all values come from the ThrowResult):
+      From the request:
+        Farthest rock thrown     : greatest straight-line distance
+        Shortest rock thrown     : shortest straight-line distance
+        Most complex trick       : highest complexity of any trick
+        Most tricks total        : trick count in the whole throw
+        Most tricks in a single bounce : most tricks in a single hop
+        Most bounces             : highest bounce count
+        Least bounces            : lowest bounce count
+        Highest airtime          : the greatest total time in the air
+        Highest distance in air  : the longest single flight arc
+                                   (hop) horizontal length
+      Three additional suggestions:
+        Straightest Line  : smallest sideways deviation from the aimed
+                            line over the whole throw.
+        Perfect Release   : power meter release closest to the middle of
+                            the sweet spot.
+        Dock Ding         : a rock that touches the dock/buoy (or lands
+                            closest to the dock). Adds some silliness
+                            and rewards deliberate aim.
+    Definitions for the ambiguous criteria (airtime vs air distance) are
+    in data/bonus.gd and are easy to change.
+  - For CPUs, trick-based bonuses use the simulated trick data from 6.8.
+
+7.6 Between rounds: leaderboard
+  - After ROUND_RESULTS (a list with each player's metric and placement,
+    plus judge cards in TRICKSHOT), the Leaderboard panel shows rows
+    "Name - Points" sorted by total, with colored dots matching each
+    cylinder, plus "+N" deltas for the round (placement and bonus
+    split), animated count-up. Continue button or timed auto-advance
+    (about 6 s).
+  - If more rounds remain, go to ROUND_INTRO of the next round,
+    otherwise to section 8.
+
+---------------------------------------------------------------------
+8. CONTEST END, CPU PLAYERS, AND NAME ENTRY
+---------------------------------------------------------------------
+8.1 Name entry (MENU phase)
+  - The first screen: the title and a LineEdit for the name (max 12
+    characters, trimmed). A "Start" button. If empty after trimming,
+    the name defaults to "Player".
+  - Name is stored in GameManager and used on the leaderboard and
+    result banners.
+
+8.2 Players
+  - PlayerInfo list: human (gray cylinder), CPU "Red" (red cylinder),
+    CPU "Blue" (blue cylinder), CPU "Green" (green cylinder). Each
+    cylinder is a primitive mesh with a colored StandardMaterial3D, and
+    stands on the throw line on turns.
+  - Each CPU has a skill profile described in 6.8.
+
+8.3 Final results
+  - After the last leaderboard: a "WINNER" screen with big text for the
+    winner's name, the final standings, and some summary stats
+    (best distance, most bounces, best trick).
+  - Tie for first: shown as shared (for example "Red and Blue tie") with
+    a tiebreak by number of round wins, otherwise shared.
+  - Buttons: "New Game" and "Quit".
+      * New Game: resets Inventory, Scoring, used rocks, the world
+        objects, re-rolls contest type and N, keeps the name (or
+        returns to name entry), and restarts at ANNOUNCE.
+      * Quit: get_tree().quit().
+
+---------------------------------------------------------------------
+BUILD ORDER (SUGGESTED MILESTONES)
+---------------------------------------------------------------------
+  M1  [WRITTEN] Project skeleton: project.godot, input map (in code),
+      autoloads (EventBus, GameManager, Inventory, Scoring), main
+      scene, phase state machine, menu with name entry, contest roll
+      (competition type and round count), the 3 CPU players.
+  M2  [WRITTEN] World: terrain heightfield + collision, water shader,
+      dock, cabin, trees, beach props, lighting, ambient motes, play
+      boundary wall with shader and collision.
+  M3  [WRITTEN] Player controller (replaces the M2 preview walker) +
+      HUD + announcement + ready/set/go + 5:00 prep timer, the shared
+      modal window base, the trick data table (26 tricks) and the
+      trick book (Tab). The prep timer, early end_prep() and the
+      "UI is open" counter live in GameManager. When prep ends the
+      phase moves to ROUND_INTRO (nothing handles it until M6/M8) and
+      open windows are closed.
+  M4  [WRITTEN] RockData, RockFactory, rock mesh builder, rock shader,
+      rock preview widget, rock picker window (10 rocks per batch),
+      inventory window (E) and the drop-confirmation dialog, plus the
+      "pockets full" notice. Stats stay hidden; rock look is derived
+      from them. Rock icons are live SubViewports (no cached images).
+  M5  [WRITTEN] Workbench: bench object on the beach, workbench window
+      with a 3D bench view, rock list, 12 color palette and 3 brush
+      sizes, drawing on the rock (ray vs triangle picking, UV paint
+      overlay in the rock shader), five improvements (Chisel, Rock
+      Polish, Clay Coat, Spin Grooves, Balance Putty; +20 to +30 to one
+      stat, permanent, rock is ejected afterwards and cannot be placed
+      again), and the interruption rule (rock returns to pockets,
+      drawings kept, unfinished improvement cancelled). Drawing uses a
+      sphere UV map, so strokes stretch near the two poles of a rock.
+  M6  [WRITTEN] Official: purple cylinder on the beach, dialogue panel
+      (typed text, round count, lock-in with confirmation). Locking in
+      or timer expiry both call GameManager.end_prep(), which closes
+      windows, tops the player up with random rocks (HUD notice), and
+      builds the CPU rock sets (best-of-K per CPU skill plus one
+      improvement). The CPUs now exist as wandering cylinders with name
+      tags. The player now has an interaction ray (3 m) for objects.
+  M7  [WRITTEN] Throwing: the 8 throw styles (data table), launcher
+      (meter, aim error, speed, spin), deterministic simulator (flight,
+      skip-or-sink at each water contact, landing, moving-target hit),
+      playback with ripples and splashes, chase camera, hand view in
+      the bottom-right that winds up with the meter, power meter with
+      sweet spot, style bar (keys 1-8 or wheel), and the human aim and
+      charge controller. Hold click to charge, release to throw.
+  M8  [WRITTEN] Contest evaluators (all six metrics, ties share the
+      better place, moving target is hit = 1st / miss = last), the round
+      director (round banner, rock choice, four turns, scoring, results
+      window, leaderboard with count-up, final round doubles points),
+      the targets (bullseye on the water, moving buoy, landing flag),
+      and a basic final results window (winner, New Game, Quit). To make
+      rounds playable the CPU players already throw: they test a grid
+      of aims on noise-free simulations, pick the best, then add
+      skill-based mistakes.
+  M9  [WRITTEN] Tricks and judges. W/A/S/D while the rock is in the air
+      is matched against the 26 combos (a combo must start from the
+      first key; a short combo waits 0.35 s in case a longer one
+      follows; a sequence resets after 0.6 s of no keys or at the next
+      bounce). A completed trick flips the rock, flashes its name and
+      points, and its hidden points = base x airtime factor (shorter
+      flight pays more, 0.75 to 2.0) x repeat factor (0.5 for the
+      same trick again) x coolness factor x throw style trick bonus.
+      Typed keys are echoed on screen. Three judge cylinders (beige,
+      tan, olive) stand in a row on the beach. After the rock sinks a
+      cutscene shows them and each raises a scorecard above its head
+      in turn (no cards are drawn over the throwing UI). Card range
+      comes from the hidden combo
+      total using the draft tiers, with a harshness offset per judge.
+      Trick score (3-30) ranks the TRICKSHOT contest, which is now
+      rolled like the others. CPUs perform tricks too (see M10).
+  M10 [WRITTEN] Bonus rounds: decided when the contest starts (round 1
+      never, later rounds 1 in 6), announced in the round banner, +3
+      points to every player tied for best at the criterion (+6 in
+      the final round); nobody gets it if everyone is equal or a trick
+      criterion was never achieved. 12 criteria: your 9 plus Straightest
+      throw, Most perfect release and Closest to the dock. Criteria
+      that duplicate the contest metric are excluded for that contest.
+      Rocks can now land on the dock deck. CPU tricks are generated
+      from each flight (hard combos in TRICKSHOT, rare easy ones
+      elsewhere) and played back with their names. The final screen
+      lists the longest throw, most skips and best trick.
+  M11 [DONE] Read-through of every script after writing (nothing can
+      be run here). Fixed: trick flips no longer fight the flat spin of
+      a thrown rock. Checked for GDScript compile traps (type
+      inference from untyped values, shadowing engine properties,
+      signal and method signatures, reserved shader words). Tuning
+      knobs are listed in the guide below instead of being moved into
+      one file, because moving constants without being able to run
+      the project is more likely to break things than help.
+  M12 [DONE] Main menu, freeplay, cutscenes, bird's-eye view.
+      Menu: title screen with name box, colour wheel + hex field for
+      the player colour, Start Game and Freeplay. Freeplay sets round
+      count (random or 1-10), contest type (random or a fixed one),
+      always-double points, bonus on/off, bonus chance, which bonus
+      criteria may appear, and a 1-20 difficulty per CPU (1 = baby,
+      20 = brutal; scales rock choice, aim noise, meter timing and
+      trick success). The UI scales with the window (canvas_items,
+      expand, base 1280 x 720).
+      Cutscenes (scripts/world/cinematics.gd, recipes in
+      scripts/contest/cutscene_shots.gd): a pan along all contestants
+      during the announcement and ready/set/go; an objective shot at
+      the start of every round (bullseye, landing spot, the moving
+      target, the judges or the open lake); the judges' row for
+      trickshot scoring; an orbit of the round winner and of the
+      overall winner. Space or Enter skips a cutscene.
+      Bird's-eye view: a button (or B) on the throw screen shows a
+      top-down map with your throwing spot, your previous throw arc and
+      landing, and the target (live for the moving target). Works in
+      every contest type; open-lake contests show distance rings.
+      Also: bigger moving target (and hit radius), a greener island
+      with a few trees, a bigger hand holding the rock.
+
+---------------------------------------------------------------------
+FIRST RUN AND TUNING GUIDE
+---------------------------------------------------------------------
+Opening the project
+  - Verified once on Godot 4.3 (macOS, Apple Silicon): every script and
+    shader loads without errors, and scripted playthroughs of all six
+    contest types ran from the menu to the final results screen.
+    Things found and fixed during that run: an annotation Godot 4.3
+    rejects in the event bus, overlapping HUD messages at the round
+    intro, a misaligned controls hint, and CPU trick planning.
+  - Open the transfer-repo folder in Godot 4.3 or newer (Forward+
+    renderer). The first import creates the .godot folder (git-ignored)
+    and the global class list the scripts rely on. Press Play: the main
+    scene is scenes/main.tscn.
+  - Everything was written without running it, so expect a few script
+    errors on the very first launch. The Output and Debugger panels
+    will name the file and line. The most likely places are listed
+    under "Most likely to need a fix" below.
+
+Where the tuning knobs live
+  Feel of the world
+    scripts/world/world_shape.gd     lake size, beach size, depths,
+                                     dock/cabin/station positions,
+                                     throw slots, landing spots
+    scripts/world/play_boundary.gd   wall height and thickness
+    shaders/boundary.gdshader        reveal distance, wall colors
+    shaders/water.gdshader           water colors, wave size
+  Player and prep
+    scripts/player/player.gd         walk/crouch speed, mouse
+                                     sensitivity, reach, look-down angle
+    scripts/autoload/game_manager.gd prep time, round range, CPU skill
+                                     (in _build_players)
+  Rocks
+    scripts/rocks/rock_factory.gd    rock types, colors, stat spread,
+                                     size range
+    scripts/ui/workbench_window.gd   palette, brush sizes, improvement
+                                     amounts (20-30), animation time
+    scripts/contest/rock_supply.gd   which stats each contest favors
+                                     for CPU rock picking
+  Throwing and skipping
+    scripts/throw/throw_style.gd     the 8 styles (power, angle range,
+                                     spin, aim spread, meter speed,
+                                     sweet spot, trick bonus)
+    scripts/throw/throw_launcher.gd  base throw speed, aim error rules
+    scripts/throw/throw_simulator.gd gravity, drag, skip angle limits,
+                                     bounce energy loss, hit radius
+    scripts/throw/throw_camera.gd    chase distance and height
+  Scoring
+    scripts/contest/contest_evaluator.gd  how results become placements
+    scripts/contest/bonus_rules.gd        bonus list, +3 / +6 points
+    scripts/throw/trick_library.gd        the 26 tricks and base points
+    scripts/throw/trick_scoring.gd        airtime factor, repeat penalty
+    scripts/throw/trick_judging.gd        judge card tiers
+    scripts/throw/trick_system.gd         key timing windows
+    scripts/throw/cpu_tricks.gd           how often and how well CPUs
+                                          do tricks
+    scripts/contest/cpu_thrower.gd        CPU aim search and mistakes
+
+Most likely to need a fix on first launch
+  1. Shaders (water, boundary, terrain, rock): a typo or a built-in
+     that differs between Godot versions shows in the shader editor.
+  2. Skip balance: if nearly every stone sinks, or every stone skips
+     ten times, adjust the critical angle range and bounce loss in
+     throw_simulator.gd, and BASE_SPEED in throw_launcher.gd.
+  3. CPU difficulty: if the CPUs are too good or too bad, change their
+     skill values (0 to 1) in game_manager.gd.
+  4. Judge cards: if cards are always low or always high, move the
+     tier thresholds in trick_judging.gd.
+  5. Painting on rocks: strokes use a sphere map, so they stretch near
+     the two poles of a rock.
+  6. UI sizes assume a 1280 x 720 window or larger.
+
+---------------------------------------------------------------------
+ASSUMPTIONS AND QUESTIONS
+---------------------------------------------------------------------
+Confirmed by the requester:
+  - Contest = whole sequence, round = one match within it.
+  - Crouch on Left Ctrl and C; no rebinding menu in the demo.
+  - Workbench interruption keeps drawings, rolls back unfinished
+    refinement only.
+  - Placement points scale with player count (1st = P, last = 1).
+  - Ties share the highest placement points of the tied places.
+  - Trick book on Tab, usable in PREP and before each throw.
+  - Each rock is thrown once per contest and is then removed.
+  - No audio and no art assets; everything is procedural.
+
+Still my assumptions (not yet confirmed):
+  1. Competition type stays the same for every round of a contest.
+  2. If N = 1: vanilla wins, so no bonus, but placement points are
+     still doubled because it is also the final round.
+  3. The bonus goes to the player(s) with the best value for the bonus
+     criterion, and is announced at the start of the round.
+  4. Rock count: extra rocks above N stay in the inventory unused.
+
+Open questions (non-blocking): none at the moment.
+=====================================================================
